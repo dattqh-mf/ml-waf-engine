@@ -1,0 +1,13 @@
+logs/
+__pycache__/
+.pytest_cache/
+*.pyc
+.ipynb_checkpoints/
+
+# data and outputs are reproducible from `make data train`
+data/**/*
+!data/**/
+!data/**/.gitkeep
+artifacts/models/*
+artifacts/reports/*
+!artifacts/**/.gitkeep

@@ -1,0 +1,81 @@
+# Paths are relative to the project root.
+raw_dir: data/01_raw
+interim_dir: data/02_interim
+processed_dir: data/03_processed
+
+# Allowed payload labels after mapping. Sources whose attacks are not typed per row
+# (CSIC anomalous, FWAF bad) keep the generic label "anomalous".
+labels: [normal, sqli, xss, cmdi, path_traversal, anomalous]
+max_text_len: 4096              # same truncation is applied when serving
+
+# Every source is read by src/data/parser.py. Missing files are skipped, so optional
+# datasets (Kaggle needs a login) can be added later just by dropping files in place.
+# Set enabled: false to run ablations (e.g. train without synthetic data).
+sources:
+  - name: synthetic             # starter data, src/data/synthetic.py
+    enabled: true
+    glob: csv/synthetic_payloads.csv
+    format: csv
+    text_col: payload
+    label_col: label
+
+  - name: custom                # your own labelled CSVs: columns payload,label[,group]
+    enabled: true
+    glob: csv/custom_*.csv
+    format: csv
+    text_col: payload
+    label_col: label
+
+  - name: csic2010              # https://github.com/Monkey-D-Groot/Machine-Learning-on-CSIC-2010
+    enabled: true
+    glob: csic/*.txt
+    format: csic                # file name containing "normal" -> normal, else anomalous
+
+  - name: httpparams            # https://github.com/Morzeux/HttpParamsDataset
+    enabled: true
+    glob: httpparams/payload_full.csv
+    format: csv
+    text_col: payload
+    label_col: attack_type
+    label_map: {norm: normal, sqli: sqli, xss: xss, cmdi: cmdi, path-traversal: path_traversal}
+
+  - name: fwaf_good             # https://github.com/faizann24/Fwaf-Machine-Learning-driven-Web-Application-Firewall
+    enabled: true
+    glob: fwaf/goodqueries.txt
+    format: lines
+    label: normal
+    max_rows: 50000             # 1.29M rows would swamp every other source
+
+  - name: fwaf_bad
+    enabled: true
+    glob: fwaf/badqueries.txt
+    format: lines
+    label: anomalous
+
+  - name: kaggle_sqli           # https://www.kaggle.com/datasets/sajid576/sql-injection-dataset (login required)
+    enabled: true
+    glob: kaggle/Modified_SQL_Dataset.csv
+    format: csv
+    text_col: Query
+    label_col: Label
+    label_map: {"0": normal, "1": sqli}
+
+  - name: kaggle_xss            # https://www.kaggle.com/datasets/syedsaqlainhussain/cross-site-scripting-xss-dataset-for-deep-learning
+    enabled: true
+    glob: kaggle/XSS_dataset.csv
+    format: csv
+    text_col: Sentence
+    label_col: Label
+    label_map: {"0": normal, "1": xss}
+
+split:
+  val: 0.15
+  test: 0.15
+  seed: 42
+
+synthetic:
+  seed: 42
+  per_seed: 60
+  n_normal: 4000
+  n_sessions_normal: 3000
+  n_sessions_brute: 1500

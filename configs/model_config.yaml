@@ -1,0 +1,26 @@
+payload:
+  algorithm: logreg             # logreg | random_forest
+  params:
+    logreg: {C: 5, max_iter: 2000, class_weight: balanced}
+    random_forest: {n_estimators: 300, class_weight: balanced, n_jobs: -1, random_state: 42}
+  target_fpr: 0.01              # threshold is tuned on val: max recall with FPR <= this
+
+bruteforce:
+  params: {n_estimators: 200, class_weight: balanced, random_state: 42}
+  target_fpr: 0.01
+
+serving:
+  payload_model: artifacts/models/payload_model.joblib
+  bruteforce_model: artifacts/models/bruteforce_model.joblib
+  fail_open: false              # if inference crashes: false = block (safer), true = allow (more available)
+  capture_dir: data/01_raw/captured   # JSONL of every inspected request (secrets masked); null = off
+                                      # env WAF_CAPTURE_DIR overrides ("" = off)
+  # host:port the browser shows; Origin of a POST must be one of these (add every WAF front-end)
+  allowed_hosts: [localhost, localhost:8080, 127.0.0.1:8080, 192.168.148.128:8081, 192.168.148.128:3001]
+  login_paths: [/login, /login.php, /rest/user/login]   # DVWA, Juice Shop
+  login_username_field: username
+  csrf:
+    require_origin: false       # true = also block state-changing requests with no Origin/Referer (breaks curl/sqlmap/hydra)
+    cookie: csrftoken           # double-submit check runs only when this cookie is present
+    header: x-csrf-token
+    form_field: csrf_token

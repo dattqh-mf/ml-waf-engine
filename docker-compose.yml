@@ -1,0 +1,23 @@
+# Lab: browser -> nginx (:8080) --auth_request--> waf (ML inference) ; allowed -> dvwa
+services:
+  waf:
+    build: .
+    # dashboard at http://127.0.0.1:5000/dashboard, reachable from the VM itself only:
+    # /auth trusts X-Real-IP and /api/* exposes model internals, so never publish this on 0.0.0.0
+    ports: ["127.0.0.1:5000:5000"]
+    volumes:
+      - ./data/01_raw/captured:/app/data/01_raw/captured   # keep captured traffic across restarts
+    restart: unless-stopped
+
+  dvwa:
+    image: vulnerables/web-dvwa
+    expose: ["80"]
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["8080:80"]
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [waf, dvwa]
+    restart: unless-stopped

@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ML-WAF Monitor</title>
+<script src="/static/vendor/chart.umd.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --c-sqli: #257de0; --c-xss: #f47230; --c-cmdi: #00b894; --c-path_traversal: #f2a600;
+  --c-anomalous: #ee7fac; --c-csrf: #6a4ce2; --c-bruteforce: #ec4647;
+  --c-neutral: #c2c2c2;
+  --good: #0aac23; --good-ink: #006c10; --critical: #dc3c3d;
+  --seq: #1757ac; --div-neg: #257de0; --div-pos: #ec4647;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --c-sqli: #338ced; --c-xss: #e76624; --c-cmdi: #00a888; --c-path_traversal: #d28e05;
+    --c-anomalous: #e24d8b; --c-csrf: #9887ef; --c-bruteforce: #eb6263;
+    --c-neutral: #5a5a5a; --good-ink: #53c556; --seq: #519ced; --div-neg: #338ced; --div-pos: #eb6263;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --c-sqli: #338ced; --c-xss: #e76624; --c-cmdi: #00a888; --c-path_traversal: #d28e05;
+  --c-anomalous: #e24d8b; --c-csrf: #9887ef; --c-bruteforce: #eb6263;
+  --c-neutral: #5a5a5a; --good-ink: #53c556; --seq: #519ced; --div-neg: #338ced; --div-pos: #eb6263;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
+header h1 { font-size: 18px; margin: 0; }
+header .meta { color: var(--ink-2); font-size: 13px; }
+header .spacer { flex: 1; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--axis); }
+.dot.on { background: var(--good); }
+button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button:hover { background: var(--page); }
+button:focus-visible, textarea:focus-visible, tr:focus-visible { outline: 2px solid var(--seq); outline-offset: 2px; }
+nav { display: flex; gap: 4px; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x: auto; }
+nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 12px 14px; color: var(--ink-2); white-space: nowrap; }
+nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+main { padding: 20px 24px 48px; max-width: 1400px; margin: 0 auto; }
+section[hidden] { display: none; }
+h2 { font-size: 15px; margin: 0 0 4px; }
+.sub { color: var(--ink-2); font-size: 12.5px; margin: 0 0 12px; }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); margin-bottom: 16px; }
+.grid.wide { grid-template-columns: 1fr; }
+.span2 { grid-column: span 2; }
+@media (max-width: 1100px) { .span2 { grid-column: auto; } }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
+.tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 16px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tile .k { color: var(--ink-2); font-size: 12.5px; }
+.tile .v { font-size: 26px; font-weight: 600; margin-top: 2px; }
+.tile .d { color: var(--ink-2); font-size: 12px; }
+.chart { position: relative; height: 280px; }
+.chart.tall { height: 420px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+th { color: var(--ink-2); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.scroll { overflow: auto; max-height: 460px; }
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+.uri { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed tr { cursor: pointer; }
+.feed tr:hover td { background: var(--page); }
+.badge { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-size: 12px; white-space: nowrap; }
+.badge.block { color: var(--critical); }
+.badge.allow { color: var(--good-ink); }
+.chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.chip i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.bar { height: 8px; border-radius: 4px; background: var(--grid); min-width: 60px; position: relative; overflow: hidden; }
+.bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--ink-2); margin-bottom: 8px; }
+.cm td { text-align: center; font-variant-numeric: tabular-nums; border: 2px solid var(--surface); min-width: 64px; }
+.cm td small { display: block; font-size: 11px; opacity: .85; }
+.cm th { text-align: center; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, monospace; color: var(--ink); background: var(--page); border: 1px solid var(--border); border-radius: 8px; padding: 10px; resize: vertical; }
+.hl { font: 13px/1.9 ui-monospace, Consolas, monospace; word-break: break-all; white-space: pre-wrap; background: var(--page); border-radius: 8px; padding: 10px; }
+.hl span { border-radius: 2px; }
+.verdict { font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.meter { position: relative; height: 12px; border-radius: 6px; background: var(--grid); margin: 10px 0 4px; }
+.meter > span { position: absolute; inset: 0 auto 0 0; border-radius: 6px; }
+.meter > b { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+.muted { color: var(--ink-2); }
+.warn { color: var(--critical); }
+.empty { color: var(--ink-2); padding: 24px; text-align: center; }
+@media (max-width: 600px) { header, nav, main { padding-left: 16px; padding-right: 16px; } .uri { max-width: 180px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ML-WAF Monitor</h1>
+  <span class="meta" id="modelMeta">Đang tải model…</span>
+  <span class="spacer"></span>
+  <span class="live"><span class="dot" id="liveDot"></span><span id="liveText">Chưa kết nối</span></span>
+  <button id="themeBtn" type="button" aria-label="Đổi giao diện sáng/tối">Sáng/Tối</button>
+</header>
+<nav role="tablist">
+  <button role="tab" aria-selected="true" data-tab="live">Thời gian thực</button>
+  <button role="tab" aria-selected="false" data-tab="eval">Đánh giá mô hình</button>
+  <button role="tab" aria-selected="false" data-tab="learned">Mô hình đã học gì</button>
+  <button role="tab" aria-selected="false" data-tab="play">Thử payload</button>
+</nav>
+<main>
+
+<!-- ============ LIVE ============ -->
+<section id="tab-live">
+  <div class="tiles">
+    <div class="tile"><div class="k">Tổng request đã kiểm tra</div><div class="v" id="tTotal">–</div><div class="d" id="tUptime"></div></div>
+    <div class="tile"><div class="k">Bị chặn</div><div class="v" id="tBlocked">–</div><div class="d" id="tBlockRate"></div></div>
+    <div class="tile"><div class="k">Cho phép</div><div class="v" id="tAllowed">–</div><div class="d">không vượt ngưỡng</div></div>
+    <div class="tile"><div class="k">Độ trễ suy luận p95</div><div class="v" id="tP95">–</div><div class="d" id="tP50"></div></div>
+  </div>
+  <div class="grid">
+    <div class="card span2">
+      <h2>Request mỗi phút — 30 phút gần nhất</h2>
+      <p class="sub">Cột chồng: phần xám là request được cho phép, phần màu là request bị chặn theo loại tấn công.</p>
+      <div class="legend" id="tlLegend"></div>
+      <div class="chart"><canvas id="cTimeline" aria-label="Request mỗi phút theo kết quả"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Tấn công bị chặn theo loại</h2>
+      <p class="sub">Tính từ khi service khởi động.</p>
+      <table id="typeTable"><tbody><tr><td class="empty">Chưa có request bị chặn</td></tr></tbody></table>
+    </div>
+  </div>
+  <div class="grid wide">
+    <div class="card">
+      <h2>Luồng request trực tiếp</h2>
+      <p class="sub">100 request gần nhất. Bấm vào một dòng để xem model giải thích quyết định. Mật khẩu/token đã được che.</p>
+      <div class="scroll">
+        <table class="feed">
+          <thead><tr><th>Thời gian</th><th>IP</th><th>Method</th><th>URI / body</th><th>Kết quả</th><th>Loại</th><th>Điểm tấn công</th><th class="num">ms</th></tr></thead>
+          <tbody id="feed"><tr><td colspan="8" class="empty">Chưa có request. Gửi traffic qua Nginx (:8080) hoặc POST /v1/inspect.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ EVAL ============ -->
+<section id="tab-eval" hidden>
+  <p class="sub" id="evalNote"></p>
+  <div class="tiles" id="evalTiles"></div>
+  <div class="grid">
+    <div class="card">
+      <h2>Ma trận nhầm lẫn (tập test)</h2>
+      <p class="sub">Hàng = nhãn thật, cột = dự đoán. Màu theo % của hàng.</p>
+      <div class="scroll"><table class="cm" id="cmTable"></table></div>
+    </div>
+    <div class="card">
+      <h2>Phân bố điểm tấn công trên tập test</h2>
+      <p class="sub">Trục dọc dạng log. Đường đứt nét là ngưỡng chặn — hai nhóm càng tách xa nhau càng tốt.</p>
+      <div class="legend"><span class="chip"><i style="background:var(--c-neutral)"></i>Normal</span><span class="chip"><i style="background:var(--c-bruteforce)"></i>Tấn công</span></div>
+      <div class="chart"><canvas id="cHist"></canvas></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <h2>Đường cong Precision–Recall</h2>
+      <p class="sub" id="prSub"></p>
+      <div class="chart"><canvas id="cPR"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Đường cong ROC</h2>
+      <p class="sub" id="rocSub"></p>
+      <div class="chart"><canvas id="cROC"></canvas></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <h2>Kết quả theo nguồn dữ liệu</h2>
+      <p class="sub">Model tốt phải ổn định trên mọi nguồn, không chỉ trên tổng. Nguồn có FPR cao hoặc recall thấp được tô đỏ.</p>
+      <div class="scroll"><table id="srcTable"></table></div>
+    </div>
+    <div class="card">
+      <h2>Kết quả theo từng lớp</h2>
+      <p class="sub">Dự đoán = loại tấn công có xác suất cao nhất, nếu điểm tấn công ≥ ngưỡng.</p>
+      <div class="scroll"><table id="clsTable"></table></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <h2>Thành phần dữ liệu</h2>
+      <p class="sub">Số mẫu sau khi làm sạch và khử trùng lặp, chia theo nhóm (không rò rỉ giữa các tập).</p>
+      <div class="scroll"><table id="dataTable"></table></div>
+    </div>
+    <div class="card">
+      <h2>Model brute force (hành vi theo IP)</h2>
+      <p class="sub" id="bfSub"></p>
+      <div class="tiles" id="bfTiles" style="margin-bottom:0"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ LEARNED ============ -->
+<section id="tab-learned" hidden>
+  <div class="grid wide">
+    <div class="card">
+      <h2>Đặc trưng có trọng số cao nhất</h2>
+      <p class="sub" id="learnedSub"></p>
+      <div class="seg" id="classSeg" role="group" aria-label="Chọn loại tấn công"></div>
+      <div class="chart tall"><canvas id="cLearned"></canvas></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <h2>Brute force: mức quan trọng của đặc trưng hành vi</h2>
+      <p class="sub">Random Forest, tính trên cửa sổ trượt theo từng IP.</p>
+      <div class="chart"><canvas id="cBF"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Đọc biểu đồ này thế nào</h2>
+      <p class="sub" style="font-size:13.5px; color: var(--ink)">
+        Mỗi thanh là một chuỗi ký tự (n-gram, trong ngoặc kép) hoặc một đặc trưng thống kê (trong ngoặc vuông). Trọng số dương nghĩa là
+        khi nó xuất hiện, model nghiêng về loại tấn công đang chọn thay vì <b>normal</b>. Ký tự <span class="mono">␠</span> là dấu cách.<br><br>
+        <b>Cách dùng để đánh giá:</b> nếu các thanh đầu là <i>cú pháp tấn công</i> (<span class="mono">union</span>, <span class="mono">onerror=</span>,
+        <span class="mono">../</span>, <span class="mono">;cat</span>) thì model đã học đúng bản chất. Nếu là mảnh đường dẫn của riêng một bộ dữ liệu
+        (ví dụ <span class="mono">caja/</span>, <span class="mono">rmar/</span> từ <span class="mono">/tienda1/…</span> của CSIC) thì model đang học thuộc
+        <i>tạo tác của dữ liệu</i> và sẽ kém khi gặp ứng dụng khác. Cách khắc phục là bổ sung traffic thật của ứng dụng cần bảo vệ.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PLAYGROUND ============ -->
+<section id="tab-play" hidden>
+  <div class="grid">
+    <div class="card">
+      <h2>Thử một request</h2>
+      <p class="sub">Nhập path?query và body (cách nhau bằng dấu cách) đúng như model nhìn thấy. Phép thử ở đây không được ghi log.</p>
+      <div class="seg" id="examples"></div>
+      <textarea id="playInput" aria-label="Payload cần kiểm tra">/vulnerabilities/sqli/?id=1%27%20UnIoN%20SeLeCt%20user,password%20FROM%20users--%20-&amp;Submit=Submit</textarea>
+      <div style="margin-top:10px; display:flex; gap:8px"><button id="playBtn" type="button">Phân tích</button><span class="muted" id="playErr"></span></div>
+    </div>
+    <div class="card" id="playResult">
+      <div class="empty">Kết quả sẽ hiện ở đây.</div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <h2>Chuỗi sau chuẩn hóa — tô màu theo đóng góp</h2>
+      <p class="sub"><span class="chip"><i style="background:var(--div-pos)"></i>đẩy về phía tấn công</span> &nbsp; <span class="chip"><i style="background:var(--div-neg)"></i>đẩy về phía normal</span></p>
+      <div class="hl" id="playHl"></div>
+    </div>
+    <div class="card">
+      <h2>Đặc trưng ảnh hưởng nhiều nhất</h2>
+      <div class="scroll"><table id="contribTable"></table></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+const TYPES = ["sqli", "xss", "cmdi", "path_traversal", "anomalous", "csrf", "bruteforce"];
+const LABEL = { sqli: "SQLi", xss: "XSS", cmdi: "Command Injection", path_traversal: "Path Traversal",
+  anomalous: "Bất thường (khác)", csrf: "CSRF", bruteforce: "Brute force", allowed: "Cho phép", normal: "Normal" };
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const color = (t) => css(TYPES.includes(t) ? `--c-${t}` : "--c-neutral");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pct = (v, d = 1) => (v == null ? "–" : (v * 100).toFixed(d) + "%");
+const num = (v) => (v == null ? "–" : Number(v).toLocaleString("vi-VN"));
+const showGram = (g) => g.replace(/ /g, "␠");
+let MODEL = null, charts = {}, currentClass = null;
+
+/* ---------- theme ---------- */
+$("themeBtn").onclick = () => {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const cur = document.documentElement.dataset.theme || (dark ? "dark" : "light");
+  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  try { localStorage.setItem("waf-theme", document.documentElement.dataset.theme); } catch (e) {}
+  rebuildCharts();
+};
+try { const t = localStorage.getItem("waf-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+
+function chartDefaults() {
+  Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = css("--ink-2");
+  Chart.defaults.borderColor = css("--grid");
+  Chart.defaults.plugins.legend.display = false;
+  Chart.defaults.plugins.tooltip.backgroundColor = css("--ink");
+  Chart.defaults.plugins.tooltip.titleColor = css("--surface");
+  Chart.defaults.plugins.tooltip.bodyColor = css("--surface");
+  Chart.defaults.animation = false;
+}
+function makeChart(id, cfg) { if (charts[id]) charts[id].destroy(); charts[id] = new Chart($(id), cfg); return charts[id]; }
+function rebuildCharts() { chartDefaults(); lastStats && renderLive(lastStats); MODEL && (renderEval(), renderLearned(currentClass)); }
+
+/* ---------- tabs ---------- */
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => selectTab(b.dataset.tab));
+function selectTab(name) {
+  document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name));
+  document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + name);
+  try { localStorage.setItem("waf-tab", name); } catch (e) {}
+  if (MODEL) { renderEval(); renderLearned(currentClass); }
+  if (name === "play" && $("playResult").querySelector(".empty")) runExplain();
+}
+
+/* ---------- live ---------- */
+let lastStats = null;
+async function poll() {
+  try {
+    const r = await fetch("/api/stats?minutes=30");
+    if (!r.ok) throw new Error(r.status);
+    lastStats = await r.json();
+    $("liveDot").classList.add("on"); $("liveText").textContent = "Trực tiếp · cập nhật mỗi 2 giây";
+    renderLive(lastStats);
+  } catch (e) {
+    $("liveDot").classList.remove("on"); $("liveText").textContent = "Mất kết nối tới WAF service";
+  }
+}
+function renderLive(s) {
+  const t = s.totals;
+  $("tTotal").textContent = num(t.requests);
+  $("tBlocked").textContent = num(t.blocked);
+  $("tBlockRate").textContent = t.requests ? pct(t.blocked / t.requests) + " tổng request" : "";
+  $("tAllowed").textContent = num(t.allowed);
+  $("tP95").textContent = s.latency_ms.p95 == null ? "–" : s.latency_ms.p95.toFixed(1) + " ms";
+  $("tP50").textContent = s.latency_ms.p50 == null ? "" : "trung vị " + s.latency_ms.p50.toFixed(1) + " ms";
+  $("tUptime").textContent = "service chạy " + Math.round(s.uptime_s / 60) + " phút";
+
+  // timeline: stacked, colour fixed per entity
+  const series = ["allowed", ...TYPES.filter((k) => s.timeline.some((m) => m[k]))];
+  $("tlLegend").innerHTML = series.map((k) => `<span class="chip"><i style="background:${color(k)}"></i>${esc(LABEL[k])}</span>`).join("");
+  const labels = s.timeline.map((m) => new Date(m.t * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }));
+  const datasets = series.map((k) => ({ label: LABEL[k], data: s.timeline.map((m) => m[k] || 0), backgroundColor: color(k),
+    borderColor: css("--surface"), borderWidth: { top: 1 }, borderRadius: 2, maxBarThickness: 28 }));
+  const c = charts.cTimeline;
+  if (c && c.data.datasets.length === datasets.length) {
+    c.data.labels = labels; c.data.datasets.forEach((d, i) => Object.assign(d, datasets[i])); c.update();
+  } else {
+    makeChart("cTimeline", { type: "bar", data: { labels, datasets },
+      options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+        scales: { x: { stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 10 } },
+                  y: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, border: { display: false } } } } });
+  }
+
+  // per-type table with inline bars (table doubles as the accessible view)
+  const max = Math.max(1, ...Object.values(s.by_type));
+  const rows = TYPES.filter((k) => s.by_type[k]).map((k) => `<tr><td><span class="chip"><i style="background:${color(k)}"></i>${esc(LABEL[k])}</span></td>
+    <td style="width:45%"><div class="bar"><span style="width:${(s.by_type[k] / max) * 100}%;background:${color(k)}"></span></div></td>
+    <td class="num">${num(s.by_type[k])}</td></tr>`);
+  $("typeTable").innerHTML = rows.length ? `<thead><tr><th>Loại</th><th></th><th class="num">Số lượng</th></tr></thead><tbody>${rows.join("")}</tbody>`
+    : `<tbody><tr><td class="empty">Chưa có request bị chặn</td></tr></tbody>`;
+
+  // feed
+  if (!s.recent.length) return;
+  $("feed").innerHTML = s.recent.map((e, i) => {
+    const uri = e.path + (e.query ? "?" + e.query : "") + (e.body ? "  " + e.body : "");
+    const block = e.action === "block";
+    return `<tr tabindex="0" data-i="${i}">
+      <td class="mono">${new Date(e.ts * 1000).toLocaleTimeString("vi-VN")}</td>
+      <td class="mono">${esc(e.ip)}</td><td class="mono">${esc(e.method)}</td>
+      <td class="mono uri" title="${esc(uri)}">${esc(uri)}</td>
+      <td><span class="badge ${block ? "block" : "allow"}">${block ? "✕ Chặn" : "✓ Cho phép"}</span></td>
+      <td>${e.attack_type ? `<span class="chip"><i style="background:${color(e.attack_type)}"></i>${esc(LABEL[e.attack_type] || e.attack_type)}</span>` : '<span class="muted">—</span>'}</td>
+      <td style="min-width:110px" title="${e.score.toFixed(3)}"><div class="bar"><span style="width:${e.score * 100}%;background:${block ? css("--critical") : css("--c-neutral")}"></span></div></td>
+      <td class="num">${e.latency_ms.toFixed(1)}</td></tr>`;
+  }).join("");
+  $("feed").querySelectorAll("tr").forEach((tr) => {
+    const open = () => { const e = s.recent[+tr.dataset.i]; $("playInput").value = e.path + (e.query ? "?" + e.query : "") + (e.body ? " " + e.body : ""); selectTab("play"); runExplain(); };
+    tr.onclick = open; tr.onkeydown = (ev) => { if (ev.key === "Enter") open(); };
+  });
+}
+
+/* ---------- model ---------- */
+async function loadModel() {
+  const r = await fetch("/api/model");
+  MODEL = await r.json();
+  const p = MODEL.payload;
+  $("modelMeta").textContent = `${p.algorithm} · train lúc ${new Date(p.trained_at).toLocaleString("vi-VN")} · ngưỡng chặn ${p.threshold.toFixed(3)} · ${p.classes.length} lớp`;
+  renderEval(); renderLearned();
+}
+const tile = (k, v, d = "") => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+
+function renderEval() {
+  if ($("tab-eval").hidden) return;
+  const m = MODEL.payload.metrics, b = m.binary_attack_vs_normal;
+  $("evalNote").textContent = `Đo trên tập test gồm ${num(m.n_test)} request chưa từng dùng khi train (${num(b.n_attack)} tấn công). Ngưỡng ${m.threshold.toFixed(3)} được chọn trên tập validation để FPR ≤ mục tiêu.`;
+  $("evalTiles").innerHTML = tile("Precision", pct(b.precision, 2), "trong số bị chặn, bao nhiêu là tấn công thật")
+    + tile("Recall", pct(b.recall, 2), `phát hiện ${num(b.tp)} / ${num(b.tp + b.fn)} tấn công`)
+    + tile("F1-score", pct(b.f1, 2))
+    + tile("False Positive Rate", pct(b.fpr, 2), `chặn nhầm ${num(b.fp)} / ${num(b.fp + b.tn)} request sạch`)
+    + tile("ROC-AUC", b.roc_auc == null ? "–" : b.roc_auc.toFixed(4))
+    + tile("PR-AUC", b.pr_auc == null ? "–" : b.pr_auc.toFixed(4));
+
+  // confusion matrix
+  const cm = m.confusion_matrix, L = cm.labels;
+  let h = `<thead><tr><th>Thật \\ Dự đoán</th>${L.map((l) => `<th>${esc(LABEL[l] || l)}</th>`).join("")}</tr></thead><tbody>`;
+  cm.matrix.forEach((row, i) => {
+    const tot = row.reduce((a, c) => a + c, 0) || 1;
+    h += `<tr><th>${esc(LABEL[L[i]] || L[i])}</th>` + row.map((v) => {
+      const p = v / tot;
+      return `<td style="background:color-mix(in srgb, var(--seq) ${Math.round(p * 100)}%, var(--surface));color:${p > 0.5 ? "#fff" : "var(--ink)"}">${num(v)}<small>${pct(p)}</small></td>`;
+    }).join("") + "</tr>";
+  });
+  $("cmTable").innerHTML = h + "</tbody>";
+
+  // histogram with threshold line
+  const hist = m.curves.score_hist, bins = hist.bins;
+  const thr = m.threshold;
+  const thrLine = { id: "thr", afterDatasetsDraw(c) {
+    const x = c.scales.x, y = c.scales.y, px = x.getPixelForValue(thr * (bins.length - 1) - 0.5);
+    const g = c.ctx; g.save(); g.setLineDash([5, 4]); g.strokeStyle = css("--ink"); g.lineWidth = 2;
+    g.beginPath(); g.moveTo(px, y.top); g.lineTo(px, y.bottom); g.stroke();
+    g.setLineDash([]); g.fillStyle = css("--ink"); g.fillText("ngưỡng " + thr.toFixed(2), px + 6, y.top + 12); g.restore(); } };
+  makeChart("cHist", { type: "bar", plugins: [thrLine],
+    data: { labels: bins.slice(0, -1).map((v, i) => `${v.toFixed(3)}–${bins[i + 1].toFixed(3)}`),
+      datasets: [{ label: "Normal", data: hist.normal, backgroundColor: color("normal"), grouped: false, barPercentage: 1, categoryPercentage: 0.9, borderRadius: 2 },
+                 { label: "Tấn công", data: hist.attack, backgroundColor: css("--c-bruteforce") + "cc", grouped: false, barPercentage: 1, categoryPercentage: 0.9, borderRadius: 2 }] },
+    options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+      scales: { x: { grid: { display: false }, ticks: { callback: (v, i) => (i % 8 === 0 ? bins[i].toFixed(1) : ""), autoSkip: false }, title: { display: true, text: "Điểm tấn công = 1 − P(normal)" } },
+                y: { type: "logarithmic", border: { display: false }, title: { display: true, text: "Số request (log)" } } } } });
+
+  // PR / ROC with operating point
+  const line = (pts) => ({ data: pts, showLine: true, borderColor: css("--c-sqli"), borderWidth: 2, pointRadius: 0, label: "Đường cong" });
+  const op = (pt) => ({ data: [pt], pointRadius: 6, pointBackgroundColor: css("--critical"), pointBorderColor: css("--surface"), pointBorderWidth: 2, label: "Điểm vận hành (ngưỡng hiện tại)" });
+  const axes = (xt, yt) => ({ maintainAspectRatio: false, plugins: { legend: { display: true, position: "bottom", labels: { boxWidth: 10, boxHeight: 10 } } },
+    scales: { x: { type: "linear", min: 0, max: 1, title: { display: true, text: xt } }, y: { min: 0, max: 1.02, title: { display: true, text: yt }, border: { display: false } } } });
+  const pr = m.curves.pr, roc = m.curves.roc;
+  makeChart("cPR", { type: "scatter", data: { datasets: [line(pr.recall.map((x, i) => ({ x, y: pr.precision[i] }))), op({ x: b.recall, y: b.precision })] }, options: axes("Recall", "Precision") });
+  makeChart("cROC", { type: "scatter", data: { datasets: [line(roc.fpr.map((x, i) => ({ x, y: roc.tpr[i] }))), op({ x: b.fpr, y: b.recall })] }, options: axes("False Positive Rate", "True Positive Rate (Recall)") });
+  $("prSub").textContent = `PR-AUC = ${b.pr_auc?.toFixed(4)}. Chấm đỏ là điểm model đang vận hành.`;
+  $("rocSub").textContent = `ROC-AUC = ${b.roc_auc?.toFixed(4)}. Càng sát góc trên-trái càng tốt.`;
+
+  // per source
+  const ps = m.per_source || {};
+  $("srcTable").innerHTML = `<thead><tr><th>Nguồn</th><th class="num">Mẫu test</th><th class="num">Tấn công</th><th class="num">Recall</th><th class="num">FPR</th><th class="num">Precision</th></tr></thead><tbody>`
+    + Object.entries(ps).map(([s, v]) => `<tr><td>${esc(s)}</td><td class="num">${num(v.n)}</td><td class="num">${num(v.n_attack)}</td>
+      <td class="num ${v.recall != null && v.recall < 0.9 ? "warn" : ""}">${pct(v.recall, 2)}</td>
+      <td class="num ${v.fpr != null && v.fpr > 0.02 ? "warn" : ""}">${pct(v.fpr, 2)}</td><td class="num">${v.n_attack ? pct(v.precision, 2) : "–"}</td></tr>`).join("") + "</tbody>";
+
+  // per class
+  const pc = m.per_class;
+  $("clsTable").innerHTML = `<thead><tr><th>Lớp</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F1</th><th class="num">Số mẫu</th></tr></thead><tbody>`
+    + L.map((l) => pc[l] ? `<tr><td><span class="chip"><i style="background:${color(l)}"></i>${esc(LABEL[l] || l)}</span></td><td class="num">${pct(pc[l].precision)}</td><td class="num">${pct(pc[l].recall)}</td><td class="num">${pct(pc[l]["f1-score"])}</td><td class="num">${num(pc[l].support)}</td></tr>` : "").join("") + "</tbody>";
+
+  // data composition
+  const d = m.data || {}, splits = Object.keys(d);
+  $("dataTable").innerHTML = `<thead><tr><th>Nhãn</th>${splits.map((s) => `<th class="num">${s}</th>`).join("")}</tr></thead><tbody>`
+    + L.map((l) => `<tr><td>${esc(LABEL[l] || l)}</td>${splits.map((s) => `<td class="num">${num(d[s][l] || 0)}</td>`).join("")}</tr>`).join("")
+    + `<tr><th>Tổng</th>${splits.map((s) => `<th class="num">${num(Object.values(d[s]).reduce((a, c) => a + c, 0))}</th>`).join("")}</tr>`;
+  const ds = m.data_by_source?.train;
+  if (ds) $("dataTable").innerHTML += `<tr><td colspan="${splits.length + 1}" class="muted" style="padding-top:16px">Tập train theo nguồn</td></tr>`
+    + Object.entries(ds).map(([s, v]) => `<tr><td>${esc(s)}</td><td class="num" colspan="${splits.length}">${Object.entries(v).filter(([, c]) => c).map(([l, c]) => `${esc(LABEL[l] || l)}: ${num(c)}`).join(" · ")}</td></tr>`).join("");
+  $("dataTable").innerHTML += "</tbody>";
+
+  // brute force
+  const bf = MODEL.bruteforce, bm = bf.metrics.binary_attack_vs_normal;
+  $("bfSub").textContent = `Cửa sổ ${bf.window_sec}s/IP · ngưỡng ${bf.threshold.toFixed(3)} · test ${num(bf.metrics.n_test)} phiên.`;
+  $("bfTiles").innerHTML = tile("Recall", pct(bm.recall, 2)) + tile("FPR", pct(bm.fpr, 2)) + tile("Precision", pct(bm.precision, 2)) + tile("ROC-AUC", bm.roc_auc?.toFixed(4) ?? "–");
+}
+
+function renderLearned(cls) {
+  if ($("tab-learned").hidden) return;
+  const L = MODEL.learned, classes = Object.keys(L.per_class)
+    .sort((a, b) => (TYPES.indexOf(a) + 99) % 99 - (TYPES.indexOf(b) + 99) % 99); // fixed order: SQLi first
+  currentClass = cls && classes.includes(cls) ? cls : classes[0];
+  $("learnedSub").textContent = L.method === "logreg_coef"
+    ? "Logistic Regression: trọng số = w(loại tấn công) − w(normal). Top 20 đặc trưng đẩy request về phía loại tấn công đã chọn."
+    : "Random Forest: mức quan trọng toàn cục của đặc trưng.";
+  $("classSeg").innerHTML = classes.map((c) => `<button type="button" aria-pressed="${c === currentClass}" data-c="${esc(c)}"><span class="chip"><i style="background:${color(c)}"></i>${esc(LABEL[c] || c)}</span></button>`).join("");
+  $("classSeg").querySelectorAll("button").forEach((b) => b.onclick = () => renderLearned(b.dataset.c));
+  const feats = L.per_class[currentClass];
+  makeChart("cLearned", { type: "bar",
+    data: { labels: feats.map((f) => (f.kind === "tfidf" ? `"${showGram(f.feature)}"` : `[${f.feature}]`)),
+      datasets: [{ data: feats.map((f) => f.weight), backgroundColor: color(currentClass), borderRadius: 4, maxBarThickness: 16 }] },
+    options: { indexAxis: "y", maintainAspectRatio: false,
+      scales: { y: { grid: { display: false }, ticks: { font: { family: "ui-monospace, Consolas, monospace" }, color: css("--ink") } },
+                x: { beginAtZero: true, title: { display: true, text: "Trọng số" }, border: { display: false } } } } });
+
+  const imp = MODEL.bruteforce.feature_importance || {};
+  const ent = Object.entries(imp).sort((a, b) => b[1] - a[1]);
+  makeChart("cBF", { type: "bar",
+    data: { labels: ent.map(([k]) => k), datasets: [{ data: ent.map(([, v]) => v), backgroundColor: color("bruteforce"), borderRadius: 4, maxBarThickness: 18 }] },
+    options: { indexAxis: "y", maintainAspectRatio: false,
+      scales: { y: { grid: { display: false }, ticks: { color: css("--ink") } }, x: { beginAtZero: true, title: { display: true, text: "Mức quan trọng (Gini)" }, border: { display: false } } } } });
+}
+
+/* ---------- playground ---------- */
+const EXAMPLES = {
+  "SQLi mã hóa kép": "/item?id=1%2527%2520uNiOn%2520sElEcT%2520password%2520from%2520users--%2520-",
+  "XSS": "/vulnerabilities/xss_r/?name=<img src=x onerror=alert(document.cookie)>",
+  "Command injection": "/vulnerabilities/exec/ ip=127.0.0.1;cat /etc/passwd",
+  "Path traversal": "/vulnerabilities/fi/?page=../../../../etc/passwd",
+  "Bình thường": "/search?q=áo thun nam size L&page=2",
+  "Bình thường dễ nhầm": "/search?q=O'Brien select a plan",
+};
+$("examples").innerHTML = Object.keys(EXAMPLES).map((k) => `<button type="button" data-k="${esc(k)}">${esc(k)}</button>`).join("");
+$("examples").querySelectorAll("button").forEach((b) => b.onclick = () => { $("playInput").value = EXAMPLES[b.dataset.k]; runExplain(); });
+$("playBtn").onclick = runExplain;
+
+async function runExplain() {
+  const text = $("playInput").value.trim();
+  if (!text) return;
+  $("playErr").textContent = "";
+  try {
+    const r = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    renderExplain(await r.json());
+  } catch (e) { $("playErr").textContent = "Lỗi: " + e.message; }
+}
+function renderExplain(x) {
+  const block = x.action === "block";
+  const probs = Object.entries(x.proba).sort((a, b) => b[1] - a[1]);
+  $("playResult").innerHTML = `
+    <div class="verdict ${block ? "warn" : ""}" style="color:${block ? css("--critical") : css("--good-ink")}">${block ? "✕ CHẶN" : "✓ CHO PHÉP"}
+      <span class="muted" style="font-size:14px;font-weight:400">${block ? "· nghi " + esc(LABEL[x.attack_type] || x.attack_type) : ""}</span></div>
+    <div class="meter" title="điểm ${x.attack_score.toFixed(3)}, ngưỡng ${x.threshold.toFixed(3)}">
+      <span style="width:${x.attack_score * 100}%;background:${block ? css("--critical") : css("--c-neutral")}"></span><b style="left:${x.threshold * 100}%"></b></div>
+    <div class="muted" style="font-size:12.5px">Điểm tấn công <b>${x.attack_score.toFixed(4)}</b> · ngưỡng ${x.threshold.toFixed(4)} (vạch đen)</div>
+    <table style="margin-top:12px"><thead><tr><th>Lớp</th><th>Xác suất</th><th class="num"></th></tr></thead><tbody>
+    ${probs.map(([c, p]) => `<tr><td><span class="chip"><i style="background:${color(c)}"></i>${esc(LABEL[c] || c)}</span></td>
+      <td style="width:55%"><div class="bar"><span style="width:${p * 100}%;background:${color(c)}"></span></div></td><td class="num">${pct(p)}</td></tr>`).join("")}</tbody></table>`;
+
+  // highlighted normalized text (diverging: red = toward attack, blue = toward normal)
+  const w = x.char_weights, maxw = Math.max(1e-9, ...w.map(Math.abs));
+  const hl = $("playHl"); hl.textContent = "";
+  [...x.normalized].forEach((ch, i) => {
+    const s = document.createElement("span"); s.textContent = ch;
+    const v = (w[i] || 0) / maxw;
+    if (Math.abs(v) > 0.05) s.style.background = `color-mix(in srgb, var(${v > 0 ? "--div-pos" : "--div-neg"}) ${Math.round(Math.abs(v) * 70)}%, transparent)`;
+    hl.appendChild(s);
+  });
+  if (!w.length) hl.insertAdjacentHTML("beforeend", '<div class="muted" style="margin-top:8px">(Model hiện tại không hỗ trợ giải thích theo ký tự.)</div>');
+
+  $("contribTable").innerHTML = x.contributions.length
+    ? `<thead><tr><th>Đặc trưng</th><th>Loại</th><th class="num">Đóng góp</th></tr></thead><tbody>` + x.contributions.map((c) =>
+      `<tr><td class="mono">${c.kind === "tfidf" ? `"${esc(showGram(c.feature))}"` : `[${esc(c.feature)}]`}</td><td class="muted">${c.kind === "tfidf" ? "n-gram" : "thống kê"}</td>
+       <td class="num" style="color:${c.weight > 0 ? css("--critical") : css("--div-neg")}">${c.weight > 0 ? "+" : ""}${c.weight.toFixed(3)}</td></tr>`).join("") + "</tbody>"
+    : `<tbody><tr><td class="empty">Không có dữ liệu đóng góp.</td></tr></tbody>`;
+}
+
+/* ---------- boot ---------- */
+chartDefaults();
+{ // #live / #eval / #learned / #play opens a tab directly (handy for slides); else last viewed tab
+  let t = location.hash.slice(1);
+  if (!t) try { t = localStorage.getItem("waf-tab"); } catch (e) {}
+  if (t && $("tab-" + t)) selectTab(t);
+}
+loadModel().catch(() => { $("modelMeta").textContent = "Không tải được thông tin model"; });
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>
