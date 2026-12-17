@@ -199,11 +199,6 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
       <p class="sub">Số mẫu sau khi làm sạch và khử trùng lặp, chia theo nhóm (không rò rỉ giữa các tập).</p>
       <div class="scroll"><table id="dataTable"></table></div>
     </div>
-    <div class="card">
-      <h2>Model brute force (hành vi theo IP)</h2>
-      <p class="sub" id="bfSub"></p>
-      <div class="tiles" id="bfTiles" style="margin-bottom:0"></div>
-    </div>
   </div>
 </section>
 
@@ -588,11 +583,6 @@ function renderEval() {
   if (ds) $("dataTable").innerHTML += `<tr><td colspan="${splits.length + 1}" class="muted" style="padding-top:16px">Tập train theo nguồn</td></tr>`
     + Object.entries(ds).map(([s, v]) => `<tr><td>${esc(s)}</td><td class="num" colspan="${splits.length}">${Object.entries(v).filter(([, c]) => c).map(([l, c]) => `${esc(LABEL[l] || l)}: ${num(c)}`).join(" · ")}</td></tr>`).join("");
   $("dataTable").innerHTML += "</tbody>";
-
-  // brute force
-  const bf = MODEL.bruteforce, bm = bf.metrics.binary_attack_vs_normal;
-  $("bfSub").textContent = `Cửa sổ ${bf.window_sec}s/IP · ngưỡng ${bf.threshold.toFixed(3)} · test ${num(bf.metrics.n_test)} phiên.`;
-  $("bfTiles").innerHTML = tile("Recall", pct(bm.recall, 2)) + tile("FPR", pct(bm.fpr, 2)) + tile("Precision", pct(bm.precision, 2)) + tile("ROC-AUC", bm.roc_auc?.toFixed(4) ?? "–");
 }
 
 function renderLearned(cls) {
