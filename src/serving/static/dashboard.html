@@ -231,9 +231,9 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
   <div class="grid wide" style="margin-top:14px">
     <div class="card">
       <h2>Tiến trình qua các lần huấn luyện</h2>
-      <p class="sub">Mỗi lần chạy <span class="mono">make train</span> ghi lại một điểm. Thu thêm dữ liệu thật từ Kali → retrain → đường Recall đi lên và FPR đi xuống = model học đúng hướng.</p>
+      <p class="sub">Mỗi lần chạy <span class="mono">make train</span> ghi lại một điểm. Recall (trục trái) nên <b>cao và giữ/đi lên</b>; FPR (trục phải) nên <b>thấp và giữ/đi xuống</b>. Hai trục phóng to quanh vùng giá trị thật nên thay đổi nhỏ cũng thấy rõ. <b>Đường phẳng = các lần train cho kết quả như nhau</b> (dữ liệu giữa các lần chưa đổi nhiều) — đó là model đang <i>ổn định</i>, không phải lỗi.</p>
       <div id="histEmpty" class="empty" hidden>Chưa đủ dữ liệu. Huấn luyện ít nhất 2 lần để thấy tiến trình.</div>
-      <div class="legend"><span class="chip"><i style="background:var(--c-sqli)"></i>Recall</span><span class="chip"><i style="background:var(--c-cmdi)"></i>FPR</span></div>
+      <div class="legend"><span class="chip"><i style="background:var(--c-sqli)"></i>Recall (trái)</span><span class="chip"><i style="background:var(--c-cmdi)"></i>FPR (phải)</span></div>
       <div class="chart tall"><canvas id="cHistory" aria-label="Tiến trình recall và FPR qua các lần huấn luyện"></canvas></div>
     </div>
   </div>
@@ -294,8 +294,9 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
   <div class="grid">
     <div class="card">
       <h2>Chuỗi sau chuẩn hóa — tô màu theo đóng góp</h2>
-      <p class="sub"><span class="chip"><i style="background:var(--div-pos)"></i>đẩy về phía tấn công</span> &nbsp; <span class="chip"><i style="background:var(--div-neg)"></i>đẩy về phía normal</span></p>
+      <p class="sub"><span class="chip"><i style="background:var(--div-pos)"></i>đẩy về phía tấn công</span> &nbsp; <span class="chip"><i style="background:var(--div-neg)"></i>đẩy về phía normal</span> &nbsp; · màu càng đậm, ảnh hưởng càng mạnh</p>
       <div class="hl" id="playHl"></div>
+      <div id="playHlWhy" style="margin-top:12px;font-size:13px;line-height:1.6;color:var(--ink)"></div>
     </div>
     <div class="card">
       <h2>Đặc trưng ảnh hưởng nhiều nhất</h2>
@@ -445,17 +446,26 @@ function renderHistory() {
   const h = HISTORY || [];
   $("histEmpty").hidden = h.length >= 2;
   const labels = h.map((r, i) => `#${i + 1}`);
+  // phóng to mỗi trục quanh vùng giá trị thật -> thay đổi nhỏ giữa các lần vẫn thấy rõ
+  const recalls = h.map((r) => r.recall), fprs = h.map((r) => r.fpr);
+  const rMin = Math.min(...recalls), rMax = Math.max(...recalls), rPad = Math.max(0.02, (rMax - rMin) * 0.6);
+  const fMax = Math.max(...fprs, 0);
+  const pctTick = (v) => (v * 100).toFixed(v < 0.1 ? 1 : 0) + "%";
   makeChart("cHistory", { type: "line",
     data: { labels, datasets: [
-      { label: "Recall", data: h.map((r) => r.recall), borderColor: css("--c-sqli"), backgroundColor: css("--c-sqli"), tension: .25, pointRadius: 3 },
-      { label: "FPR", data: h.map((r) => r.fpr), borderColor: css("--c-cmdi"), backgroundColor: css("--c-cmdi"), tension: .25, pointRadius: 3 }] },
+      { label: "Recall (trái)", data: recalls, yAxisID: "yR", borderColor: css("--c-sqli"), backgroundColor: css("--c-sqli"), tension: .25, pointRadius: 4 },
+      { label: "FPR (phải)", data: fprs, yAxisID: "yF", borderColor: css("--c-cmdi"), backgroundColor: css("--c-cmdi"), tension: .25, pointRadius: 4 }] },
     options: { maintainAspectRatio: false,
       plugins: { legend: { display: true, position: "bottom", labels: { boxWidth: 10, boxHeight: 10 } },
                  tooltip: { callbacks: {
                    title: (items) => { const r = h[items[0].dataIndex]; return r ? new Date(r.ts).toLocaleString("vi-VN") + ` · ${num(r.n_train)} mẫu` : ""; },
-                   label: (ctx) => `${ctx.dataset.label}: ${(ctx.parsed.y * 100).toFixed(1)}%` } } },
-      scales: { y: { beginAtZero: true, max: 1, border: { display: false }, ticks: { callback: (v) => v * 100 + "%" } },
-                x: { grid: { display: false } } } } });
+                   label: (ctx) => `${ctx.dataset.label}: ${(ctx.parsed.y * 100).toFixed(2)}%` } } },
+      scales: {
+        yR: { position: "left", min: Math.max(0, rMin - rPad), max: Math.min(1, rMax + rPad), border: { display: false },
+              title: { display: true, text: "Recall" }, ticks: { color: css("--c-sqli"), callback: pctTick } },
+        yF: { position: "right", min: 0, max: Math.max(0.05, fMax * 2), grid: { drawOnChartArea: false }, border: { display: false },
+              title: { display: true, text: "FPR" }, ticks: { color: css("--c-cmdi"), callback: pctTick } },
+        x: { grid: { display: false } } } } });
 }
 function renderCompare() {
   if ($("tab-compare").hidden || !COMPARE) return;
@@ -718,6 +728,15 @@ function renderExplain(x) {
     hl.appendChild(s);
   });
   if (!w.length) hl.insertAdjacentHTML("beforeend", '<div class="muted" style="margin-top:8px">(Model hiện tại không hỗ trợ giải thích theo ký tự.)</div>');
+
+  // vì sao tô màu như vậy
+  const redTok = (x.contributions || []).filter((c) => c.kind === "tfidf" && c.weight > 0).slice(0, 3)
+    .map((c) => `<span class="mono">"${esc(showGram(c.feature))}"</span>`).join(", ");
+  $("playHlWhy").innerHTML =
+    `<b>Vì sao tô màu thế này?</b> Mỗi ký tự được cộng/trừ điểm theo các cụm ký tự (n-gram 2–5) chứa nó. `
+    + `Model đã học từ hàng chục nghìn mẫu rằng những cụm như ${redTok || "các cụm bị tô đỏ"} xuất hiện <b>rất dày trong request tấn công</b> nhưng <b>hiếm trong traffic bình thường</b> — nên chúng có trọng số dương lớn và được tô <span style="color:var(--div-pos)"><b>đỏ</b></span> (kéo điểm lên phía tấn công). `
+    + `Phần <span style="color:var(--div-neg)"><b>xanh</b></span> là ký tự giống traffic thường (chữ cái, số, từ khóa vô hại) nên kéo điểm về normal. `
+    + `Màu đậm nhạt tỉ lệ với mức đóng góp. Khác biệt so với ngữ cảnh bình thường chính là <i>mật độ các cụm hiếm/đáng ngờ</i>: cùng chữ <span class="mono">select</span> trong câu tiếng Anh thì rải rác và ít ký tự đặc biệt quanh nó, còn trong SQLi nó đi kèm <span class="mono">'</span>, <span class="mono">--</span>, <span class="mono">union</span>… dồn dập → model phân biệt được.`;
 
   $("contribTable").innerHTML = x.contributions.length
     ? `<thead><tr><th>Đặc trưng</th><th>Loại</th><th class="num">Đóng góp</th></tr></thead><tbody>` + x.contributions.map((c) =>
