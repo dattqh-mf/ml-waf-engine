@@ -15,11 +15,14 @@ baseline `id=1`) then conflict and the cleaner drops them instead of learning no
 """
 import argparse
 import json
+from urllib.parse import parse_qsl
 
 import pandas as pd
 
 from src.config import ROOT, load_config
 from src.data.parser import request_to_text
+
+NORMAL_CAP = 5  # giữ tối đa 5 request normal mỗi "dạng" (path + bộ tham số) -> traffic lặp (socket.io polling, static) không ngập lớp normal và lệch so sánh
 
 DVWA_PAGES = {
     "/vulnerabilities/sqli": "sqli", "/vulnerabilities/sqli_blind": "sqli",
@@ -28,11 +31,21 @@ DVWA_PAGES = {
 }
 
 
+def _shape(path: str, query: str) -> str:
+    """Dạng của request: path + tên các tham số (bỏ giá trị). socket.io polling khác nhau mỗi lần ở t=/sid= nhưng cùng dạng."""
+    keys = sorted({k for k, _ in parse_qsl(query, keep_blank_values=True)})
+    return path + "?" + ",".join(keys)
+
+
 def label_events(events, attackers: set, benign: set, pages: dict) -> pd.DataFrame:
-    rows = []
+    rows, seen = [], {}  # seen: đếm normal theo dạng để chặn traffic lặp
     for i, e in enumerate(events):
         path = e["path"].rstrip("/") or "/"
         if e["ip"] in benign:
+            sig = _shape(path, e.get("query", ""))
+            if seen.get(sig, 0) >= NORMAL_CAP:
+                continue
+            seen[sig] = seen.get(sig, 0) + 1
             label, group = "normal", f"cap_normal_{i}"
         elif e["ip"] in attackers and path in pages:
             label, group = pages[path], f"cap_{e['ip']}_{path}"  # one attack session = one group, no split leak

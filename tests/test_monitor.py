@@ -19,6 +19,13 @@ def test_label_captured_uses_ip_and_page_never_verdict():
         ["/vulnerabilities/sqli/?id=1", "normal"],
         ["/vulnerabilities/sqli/?id=1' or 1=1-- -", "sqli"],
         ["/vulnerabilities/exec/?ip=1;id", "cmdi"]]
+
+
+def test_repeated_benign_traffic_is_capped():
+    # socket.io polling: cùng path+tham số, chỉ khác giá trị t/sid -> phải bị chặn, không ngập lớp normal
+    ev = lambda i: {"ip": "10.0.0.1", "path": "/socket.io/", "query": f"EIO=4&transport=polling&t=x{i}&sid=s{i}", "body": ""}  # noqa: E731
+    df = label_events([ev(i) for i in range(50)], attackers=set(), benign={"10.0.0.1"}, pages={})
+    assert len(df) == 5  # NORMAL_CAP, không phải 50
 from src.serving.monitor import Monitor, redact
 from src.serving.schema import InspectRequest, Verdict
 

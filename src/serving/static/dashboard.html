@@ -250,7 +250,14 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
   </div>
   <div class="grid wide">
     <div class="card">
-      <h2>Dấu hiệu model tự rút ra cho <span id="sigTitle"></span></h2>
+      <h2>Bảng dấu hiệu model đã học (toàn cảnh cho admin)</h2>
+      <p class="sub">Mỗi dòng là một loại tấn công và những dấu hiệu mạnh nhất model dùng để nhận ra nó. Nhìn một lượt là biết model đã học <i>đúng bản chất</i> (cú pháp tấn công) hay học <i>thuộc lòng</i> dữ liệu.</p>
+      <div class="scroll"><table id="learnedSummary"></table></div>
+    </div>
+  </div>
+  <div class="grid wide">
+    <div class="card">
+      <h2>Chi tiết dấu hiệu cho <span id="sigTitle"></span></h2>
       <div class="seg" id="classSeg" role="group" aria-label="Chọn loại tấn công"></div>
       <p class="sub" id="sigSentence" style="font-size:13.5px; color: var(--ink)"></p>
       <div id="sigChips" style="display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 14px"></div>
@@ -261,22 +268,11 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
       </details>
     </div>
   </div>
-  <div class="grid">
+  <div class="grid wide">
     <div class="card">
       <h2>Brute force: mức quan trọng của đặc trưng hành vi</h2>
-      <p class="sub">Random Forest, tính trên cửa sổ trượt theo từng IP.</p>
+      <p class="sub">Random Forest, tính trên cửa sổ trượt theo từng IP (số lần đăng nhập, khoảng cách giữa các request…).</p>
       <div class="chart"><canvas id="cBF"></canvas></div>
-    </div>
-    <div class="card">
-      <h2>Đọc biểu đồ này thế nào</h2>
-      <p class="sub" style="font-size:13.5px; color: var(--ink)">
-        Mỗi thanh là một chuỗi ký tự (n-gram, trong ngoặc kép) hoặc một đặc trưng thống kê (trong ngoặc vuông). Trọng số dương nghĩa là
-        khi nó xuất hiện, model nghiêng về loại tấn công đang chọn thay vì <b>normal</b>. Ký tự <span class="mono">␠</span> là dấu cách.<br><br>
-        <b>Cách dùng để đánh giá:</b> nếu các thanh đầu là <i>cú pháp tấn công</i> (<span class="mono">union</span>, <span class="mono">onerror=</span>,
-        <span class="mono">../</span>, <span class="mono">;cat</span>) thì model đã học đúng bản chất. Nếu là mảnh đường dẫn của riêng một bộ dữ liệu
-        (ví dụ <span class="mono">caja/</span>, <span class="mono">rmar/</span> từ <span class="mono">/tienda1/…</span> của CSIC) thì model đang học thuộc
-        <i>tạo tác của dữ liệu</i> và sẽ kém khi gặp ứng dụng khác. Cách khắc phục là bổ sung traffic thật của ứng dụng cần bảo vệ.
-      </p>
     </div>
   </div>
 </section>
@@ -592,6 +588,8 @@ function renderLearned(cls) {
   currentClass = cls && classes.includes(cls) ? cls : classes[0];
   const m = MODEL.payload.metrics, train = (m.data && m.data.train) || {}, pc = m.per_class || {};
   const lbl = LABEL[currentClass] || currentClass;
+  const sigText = (f) => f.kind === "tfidf" ? `"${showGram(f.feature)}"` : `[${GLOSS[f.feature] || f.feature}]`;
+  const chip = (c, f) => `<span class="${f.kind === "tfidf" ? "mono" : ""}" style="padding:3px 8px;border-radius:6px;border:1px solid var(--border);background:color-mix(in srgb, ${color(c)} 28%, transparent);white-space:nowrap">${esc(sigText(f))}</span>`;
 
   // thẻ tổng quan: học từ bao nhiêu mẫu + nhận đúng bao nhiêu % trên test
   $("learnedCards").innerHTML = classes.map((c) => {
@@ -603,6 +601,15 @@ function renderLearned(cls) {
   }).join("");
   $("learnedCards").querySelectorAll("button").forEach((b) => b.onclick = () => renderLearned(b.dataset.c));
 
+  // bảng toàn cảnh: mỗi loại tấn công + dấu hiệu mạnh nhất (admin nhìn một lượt)
+  $("learnedSummary").innerHTML = `<thead><tr><th>Loại tấn công</th><th class="num">Nhận đúng (test)</th><th>Dấu hiệu mạnh nhất model đã học</th></tr></thead><tbody>`
+    + classes.map((c) => {
+      const top = L.per_class[c].filter((f) => f.weight > 0).slice(0, 6);
+      return `<tr><td><span class="chip"><i style="background:${color(c)}"></i>${esc(LABEL[c] || c)}</span></td>`
+        + `<td class="num ${pc[c] && pc[c].recall < 0.9 ? "warn" : ""}">${pct(pc[c] ? pc[c].recall : null, 1)}</td>`
+        + `<td><div style="display:flex;flex-wrap:wrap;gap:6px">${top.map((f) => chip(c, f)).join("") || "—"}</div></td></tr>`;
+    }).join("") + "</tbody>";
+
   $("classSeg").innerHTML = classes.map((c) => `<button type="button" aria-pressed="${c === currentClass}" data-c="${esc(c)}"><span class="chip"><i style="background:${color(c)}"></i>${esc(LABEL[c] || c)}</span></button>`).join("");
   $("classSeg").querySelectorAll("button").forEach((b) => b.onclick = () => renderLearned(b.dataset.c));
   $("sigTitle").innerHTML = `<span class="chip"><i style="background:${color(currentClass)}"></i>${esc(lbl)}</span>`;
@@ -610,7 +617,6 @@ function renderLearned(cls) {
   // dấu hiệu dễ đọc: chuỗi n-gram "trong ngoặc kép" + đặc trưng thống kê [diễn giải], mạnh nhất trước
   const feats = L.per_class[currentClass];
   const toks = feats.filter((f) => f.weight > 0).slice(0, 14);
-  const sigText = (f) => f.kind === "tfidf" ? `"${showGram(f.feature)}"` : `[${GLOSS[f.feature] || f.feature}]`;
   const maxw = Math.max(1e-9, ...toks.map((f) => f.weight));
   $("sigChips").innerHTML = toks.map((f) => {
     const s = Math.round((f.weight / maxw) * 65) + 18;
