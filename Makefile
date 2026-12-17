@@ -1,4 +1,4 @@
-PY ?= python
+PY ?= $(shell command -v python3 2>/dev/null || echo python)
 
 .PHONY: all download data train compare retrain test serve docker-up docker-down clean-data
 

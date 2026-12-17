@@ -12,7 +12,8 @@ cd "$(dirname "$0")/.."
 
 ATTACKER="${ATTACKER:-192.168.148.129}"
 BENIGN="${BENIGN:-192.168.148.1}"
-PY="${PY:-python}"
+# Ubuntu thường chỉ có python3 (không có lệnh `python`)
+PY="${PY:-python}"; command -v "$PY" >/dev/null 2>&1 || PY=python3
 
 echo "==> label captured traffic (attacker=$ATTACKER benign=$BENIGN)"
 $PY -m src.data.label_captured --attacker $ATTACKER --benign $BENIGN ${MAP:+--map $MAP}

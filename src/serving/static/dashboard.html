@@ -248,10 +248,22 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
 <section id="tab-learned" hidden>
   <div class="grid wide">
     <div class="card">
-      <h2>Đặc trưng có trọng số cao nhất</h2>
-      <p class="sub" id="learnedSub"></p>
+      <h2>Mô hình đã học nhận ra những loại tấn công nào</h2>
+      <p class="sub">Mỗi thẻ: số mẫu model học khi train, và tỉ lệ nhận đúng loại đó trên tập test (dữ liệu chưa từng thấy khi train). Bấm một thẻ để xem dấu hiệu model tự rút ra.</p>
+      <div class="tiles" id="learnedCards"></div>
+    </div>
+  </div>
+  <div class="grid wide">
+    <div class="card">
+      <h2>Dấu hiệu model tự rút ra cho <span id="sigTitle"></span></h2>
       <div class="seg" id="classSeg" role="group" aria-label="Chọn loại tấn công"></div>
-      <div class="chart tall"><canvas id="cLearned"></canvas></div>
+      <p class="sub" id="sigSentence" style="font-size:13.5px; color: var(--ink)"></p>
+      <div id="sigChips" style="display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 14px"></div>
+      <details>
+        <summary class="muted" style="cursor:pointer; font-size:12.5px">Biểu đồ trọng số chi tiết (nâng cao)</summary>
+        <p class="sub" id="learnedSub" style="margin:10px 0 0"></p>
+        <div class="chart tall"><canvas id="cLearned"></canvas></div>
+      </details>
     </div>
   </div>
   <div class="grid">
@@ -307,6 +319,9 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
 const TYPES = ["sqli", "xss", "cmdi", "path_traversal", "anomalous", "csrf", "bruteforce"];
 const LABEL = { sqli: "SQLi", xss: "XSS", cmdi: "Command Injection", path_traversal: "Path Traversal",
   anomalous: "Bất thường (khác)", csrf: "CSRF", bruteforce: "Brute force", allowed: "Cho phép", normal: "Normal" };
+const GLOSS = { length: "chuỗi dài bất thường", n_special: "nhiều ký tự đặc biệt", special_ratio: "tỉ lệ ký tự đặc biệt cao",
+  digit_ratio: "tỉ lệ chữ số cao", entropy: "độ hỗn loạn (entropy) cao", sql_hits: "khớp từ khóa SQL (select/union/--…)",
+  xss_hits: "khớp mẫu XSS (<script>, onerror=…)", traversal_hits: "khớp mẫu ../ (đi ngược thư mục)" };
 const $ = (id) => document.getElementById(id);
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const color = (t) => css(TYPES.includes(t) ? `--c-${t}` : "--c-neutral");
@@ -585,18 +600,53 @@ function renderLearned(cls) {
   const L = MODEL.learned, classes = Object.keys(L.per_class)
     .sort((a, b) => (TYPES.indexOf(a) + 99) % 99 - (TYPES.indexOf(b) + 99) % 99); // fixed order: SQLi first
   currentClass = cls && classes.includes(cls) ? cls : classes[0];
-  $("learnedSub").textContent = L.method === "logreg_coef"
-    ? "Logistic Regression: trọng số = w(loại tấn công) − w(normal). Top 20 đặc trưng đẩy request về phía loại tấn công đã chọn."
-    : "Random Forest: mức quan trọng toàn cục của đặc trưng.";
+  const m = MODEL.payload.metrics, train = (m.data && m.data.train) || {}, pc = m.per_class || {};
+  const lbl = LABEL[currentClass] || currentClass;
+
+  // thẻ tổng quan: học từ bao nhiêu mẫu + nhận đúng bao nhiêu % trên test
+  $("learnedCards").innerHTML = classes.map((c) => {
+    const n = train[c] || 0, r = pc[c] ? pc[c].recall : null, on = c === currentClass;
+    return `<button type="button" class="tile" data-c="${esc(c)}" aria-pressed="${on}" style="text-align:left;cursor:pointer;${on ? `border:2px solid ${color(c)};padding:13px 15px` : ""}">
+      <div class="k"><span class="chip"><i style="background:${color(c)}"></i>${esc(LABEL[c] || c)}</span></div>
+      <div class="v" style="font-size:22px">${pct(r, 0)}</div>
+      <div class="d">nhận đúng trên test · học từ ${num(n)} mẫu</div></button>`;
+  }).join("");
+  $("learnedCards").querySelectorAll("button").forEach((b) => b.onclick = () => renderLearned(b.dataset.c));
+
   $("classSeg").innerHTML = classes.map((c) => `<button type="button" aria-pressed="${c === currentClass}" data-c="${esc(c)}"><span class="chip"><i style="background:${color(c)}"></i>${esc(LABEL[c] || c)}</span></button>`).join("");
   $("classSeg").querySelectorAll("button").forEach((b) => b.onclick = () => renderLearned(b.dataset.c));
+  $("sigTitle").innerHTML = `<span class="chip"><i style="background:${color(currentClass)}"></i>${esc(lbl)}</span>`;
+
+  // dấu hiệu dễ đọc: chuỗi n-gram "trong ngoặc kép" + đặc trưng thống kê [diễn giải], mạnh nhất trước
   const feats = L.per_class[currentClass];
-  makeChart("cLearned", { type: "bar",
-    data: { labels: feats.map((f) => (f.kind === "tfidf" ? `"${showGram(f.feature)}"` : `[${f.feature}]`)),
-      datasets: [{ data: feats.map((f) => f.weight), backgroundColor: color(currentClass), borderRadius: 4, maxBarThickness: 16 }] },
-    options: { indexAxis: "y", maintainAspectRatio: false,
-      scales: { y: { grid: { display: false }, ticks: { font: { family: "ui-monospace, Consolas, monospace" }, color: css("--ink") } },
-                x: { beginAtZero: true, title: { display: true, text: "Trọng số" }, border: { display: false } } } } });
+  const toks = feats.filter((f) => f.weight > 0).slice(0, 14);
+  const sigText = (f) => f.kind === "tfidf" ? `"${showGram(f.feature)}"` : `[${GLOSS[f.feature] || f.feature}]`;
+  const maxw = Math.max(1e-9, ...toks.map((f) => f.weight));
+  $("sigChips").innerHTML = toks.map((f) => {
+    const s = Math.round((f.weight / maxw) * 65) + 18;
+    return `<span class="${f.kind === "tfidf" ? "mono" : ""}" title="trọng số ${f.weight.toFixed(2)}" style="padding:4px 9px;border-radius:6px;border:1px solid var(--border);background:color-mix(in srgb, ${color(currentClass)} ${s}%, transparent)">${esc(sigText(f))}</span>`;
+  }).join("") || `<span class="muted">—</span>`;
+
+  const top3 = toks.slice(0, 3).map((f) => `<span class="${f.kind === "tfidf" ? "mono" : ""}">${esc(sigText(f))}</span>`).join(", ");
+  const n = train[currentClass] || 0, r = pc[currentClass] ? pc[currentClass].recall : null, sup = pc[currentClass] ? pc[currentClass].support : 0;
+  $("sigSentence").innerHTML = toks.length
+    ? `Khi một request có những dấu hiệu như ${top3}…, mô hình chấm đây là <b>${esc(lbl)}</b>. `
+      + `Các dấu hiệu này model <i>tự rút ra</i> từ <b>${num(n)}</b> mẫu ${esc(lbl)} khi train — không ai viết luật tay. `
+      + `Trên <b>${num(sup)}</b> mẫu test chưa từng thấy, nó nhận đúng <b>${pct(r, 1)}</b>.`
+    : `Chưa có dấu hiệu dương cho lớp này.`;
+
+  // biểu đồ trọng số chi tiết — chỉ dựng khi mở <details> (canvas ẩn sẽ méo)
+  $("learnedSub").textContent = L.method === "logreg_coef"
+    ? "Trọng số = w(loại tấn công) − w(normal). Thanh càng dài, dấu hiệu càng mạnh. Ngoặc kép = chuỗi ký tự; ngoặc vuông = đặc trưng thống kê."
+    : "Random Forest: mức quan trọng toàn cục của đặc trưng.";
+  if ($("cLearned").closest("details").open) {
+    makeChart("cLearned", { type: "bar",
+      data: { labels: feats.map((f) => (f.kind === "tfidf" ? `"${showGram(f.feature)}"` : `[${f.feature}]`)),
+        datasets: [{ data: feats.map((f) => f.weight), backgroundColor: color(currentClass), borderRadius: 4, maxBarThickness: 16 }] },
+      options: { indexAxis: "y", maintainAspectRatio: false,
+        scales: { y: { grid: { display: false }, ticks: { font: { family: "ui-monospace, Consolas, monospace" }, color: css("--ink") } },
+                  x: { beginAtZero: true, title: { display: true, text: "Trọng số" }, border: { display: false } } } } });
+  }
 
   const imp = MODEL.bruteforce.feature_importance || {};
   const ent = Object.entries(imp).sort((a, b) => b[1] - a[1]);
@@ -662,6 +712,7 @@ function renderExplain(x) {
 
 /* ---------- boot ---------- */
 chartDefaults();
+$("cLearned").closest("details").addEventListener("toggle", (e) => { if (e.target.open && MODEL) renderLearned(currentClass); });
 { // #live / #eval / #learned / #play opens a tab directly (handy for slides); else last viewed tab
   let t = location.hash.slice(1);
   if (!t) try { t = localStorage.getItem("waf-tab"); } catch (e) {}
