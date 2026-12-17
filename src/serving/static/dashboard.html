@@ -675,6 +675,25 @@ async function runExplain() {
     renderExplain(await r.json());
   } catch (e) { $("playErr").textContent = "Lỗi: " + e.message; }
 }
+const featTxt = (f) => f.kind === "tfidf" ? `"${showGram(f.feature)}"` : `[${GLOSS[f.feature] || f.feature}]`;
+function explainWhy(x) {
+  const span = (f) => `<span class="${f.kind === "tfidf" ? "mono" : ""}">${esc(featTxt(f))}</span>`;
+  const c = (x.contributions || []).filter((f) => f.kind);
+  const pos = c.filter((f) => f.weight > 0).sort((a, b) => b.weight - a.weight).slice(0, 3).map(span).join(", ");
+  const neg = c.filter((f) => f.weight < 0).sort((a, b) => a.weight - b.weight).slice(0, 2).map(span).join(", ");
+  const block = x.action === "block";
+  const atk = Object.entries(x.proba).filter(([k]) => k !== "normal").sort((a, b) => b[1] - a[1])[0] || ["anomalous", 0];
+  let s = `Model chấm <b>điểm tấn công ${x.attack_score.toFixed(3)}</b> so với ngưỡng chặn ${x.threshold.toFixed(3)} → quyết định <b>${block ? "CHẶN" : "CHO PHÉP"}</b>. `;
+  if (block) {
+    s += `Xếp vào <b>${esc(LABEL[x.attack_type] || x.attack_type)}</b> vì các dấu hiệu sau đẩy mạnh điểm lên phía tấn công: ${pos || "tổng thể chuỗi bất thường"}.`;
+    if (neg) s += ` Có vài dấu hiệu kéo ngược về normal (${neg}) nhưng không đủ.`;
+  } else {
+    s += pos ? `Tuy có vài dấu hiệu đáng ngờ (${pos})` : `Gần như không có dấu hiệu tấn công`;
+    s += neg ? `, nhưng ${neg} cùng đặc điểm tổng thể giống traffic bình thường nên điểm không vượt ngưỡng.` : ` nên điểm dưới ngưỡng.`;
+    s += ` Nếu buộc phải nghi ngờ, lớp khả năng cao nhất là <b>${esc(LABEL[atk[0]] || atk[0])}</b> (${pct(atk[1])}).`;
+  }
+  return s;
+}
 function renderExplain(x) {
   const block = x.action === "block";
   const probs = Object.entries(x.proba).sort((a, b) => b[1] - a[1]);
@@ -684,6 +703,7 @@ function renderExplain(x) {
     <div class="meter" title="điểm ${x.attack_score.toFixed(3)}, ngưỡng ${x.threshold.toFixed(3)}">
       <span style="width:${x.attack_score * 100}%;background:${block ? css("--critical") : css("--c-neutral")}"></span><b style="left:${x.threshold * 100}%"></b></div>
     <div class="muted" style="font-size:12.5px">Điểm tấn công <b>${x.attack_score.toFixed(4)}</b> · ngưỡng ${x.threshold.toFixed(4)} (vạch đen)</div>
+    <div style="margin-top:12px;padding:12px;border-radius:8px;background:var(--page);font-size:13.5px;line-height:1.6;color:var(--ink)"><b>Vì sao?</b> ${explainWhy(x)}</div>
     <table style="margin-top:12px"><thead><tr><th>Lớp</th><th>Xác suất</th><th class="num"></th></tr></thead><tbody>
     ${probs.map(([c, p]) => `<tr><td><span class="chip"><i style="background:${color(c)}"></i>${esc(LABEL[c] || c)}</span></td>
       <td style="width:55%"><div class="bar"><span style="width:${p * 100}%;background:${color(c)}"></span></div></td><td class="num">${pct(p)}</td></tr>`).join("")}</tbody></table>`;
@@ -701,7 +721,7 @@ function renderExplain(x) {
 
   $("contribTable").innerHTML = x.contributions.length
     ? `<thead><tr><th>Đặc trưng</th><th>Loại</th><th class="num">Đóng góp</th></tr></thead><tbody>` + x.contributions.map((c) =>
-      `<tr><td class="mono">${c.kind === "tfidf" ? `"${esc(showGram(c.feature))}"` : `[${esc(c.feature)}]`}</td><td class="muted">${c.kind === "tfidf" ? "n-gram" : "thống kê"}</td>
+      `<tr><td class="${c.kind === "tfidf" ? "mono" : ""}">${esc(featTxt(c))}</td><td class="muted">${c.kind === "tfidf" ? "n-gram" : "thống kê"}</td>
        <td class="num" style="color:${c.weight > 0 ? css("--critical") : css("--div-neg")}">${c.weight > 0 ? "+" : ""}${c.weight.toFixed(3)}</td></tr>`).join("") + "</tbody>"
     : `<tbody><tr><td class="empty">Không có dữ liệu đóng góp.</td></tr></tbody>`;
 }
