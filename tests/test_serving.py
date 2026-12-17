@@ -20,6 +20,7 @@ def test_dashboard_apis(client):
     assert client.get("/static/vendor/chart.umd.min.js").status_code == 200
     m = client.get("/api/model").json()
     assert m["payload"]["metrics"]["curves"]["roc"]["fpr"] and m["learned"]["per_class"]
+    assert client.get("/api/compare").status_code == 200  # {} until experiment is run, never errors
     x = client.post("/api/explain", json={"text": "/item?id=1' union select password from users-- -"}).json()
     assert x["action"] == "block" and x["attack_type"] == "sqli"
     assert len(x["char_weights"]) == len(x["normalized"]) and x["contributions"]

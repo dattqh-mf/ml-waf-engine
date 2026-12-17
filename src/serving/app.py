@@ -118,6 +118,23 @@ def model_info():
     return state["predictor"].model_report()
 
 
+@app.get("/api/compare")
+def compare_info():
+    """before/after comparison from `python -m src.models.experiment`; {} until it has been run."""
+    f = ROOT / "artifacts" / "reports" / "comparison.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+@app.get("/api/history")
+def history_info():
+    """One entry per train run (payload task) -> dashboard "learning progress" chart."""
+    f = ROOT / "artifacts" / "reports" / "history.jsonl"
+    if not f.exists():
+        return []
+    rows = [json.loads(line) for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [r for r in rows if r.get("task") == "payload"]
+
+
 @app.post("/api/explain")
 def explain(r: ExplainRequest):
     return state["predictor"].explain(r.text)

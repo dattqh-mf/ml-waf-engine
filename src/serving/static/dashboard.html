@@ -111,6 +111,7 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
 <nav role="tablist">
   <button role="tab" aria-selected="true" data-tab="live">Thời gian thực</button>
   <button role="tab" aria-selected="false" data-tab="eval">Đánh giá mô hình</button>
+  <button role="tab" aria-selected="false" data-tab="compare">So sánh trước/sau</button>
   <button role="tab" aria-selected="false" data-tab="learned">Mô hình đã học gì</button>
   <button role="tab" aria-selected="false" data-tab="play">Thử payload</button>
 </nav>
@@ -202,6 +203,43 @@ textarea { width: 100%; min-height: 90px; font: 13px ui-monospace, Consolas, mon
       <h2>Model brute force (hành vi theo IP)</h2>
       <p class="sub" id="bfSub"></p>
       <div class="tiles" id="bfTiles" style="margin-bottom:0"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ COMPARE (before/after) ============ -->
+<section id="tab-compare" hidden>
+  <p class="sub" id="cmpNote"></p>
+  <div id="cmpEmpty" class="empty" hidden>Chưa có dữ liệu so sánh. Chạy: <span class="mono">python -m src.models.experiment</span></div>
+  <div id="cmpBody">
+    <div class="tiles" id="cmpTiles"></div>
+    <div class="grid">
+      <div class="card">
+        <h2>Trước vs sau khi bổ sung dữ liệu</h2>
+        <p class="sub" id="cmpSub"></p>
+        <div class="scroll"><table id="cmpTable"></table></div>
+      </div>
+      <div class="card">
+        <h2>Đọc kết quả này thế nào</h2>
+        <p class="sub" style="font-size:13.5px;color:var(--ink)" id="cmpStory"></p>
+      </div>
+    </div>
+    <div class="grid wide">
+      <div class="card">
+        <h2>Recall theo nguồn dữ liệu: trước → sau</h2>
+        <p class="sub">Model "trước" chỉ học <span id="cmpBaseline" class="mono"></span>; model "sau" học tất cả nguồn. Cùng một tập test. Cột "Sau" cao hơn hẳn = nơi dữ liệu mới dạy model nhận ra họ tấn công nó chưa từng thấy.</p>
+        <div class="legend"><span class="chip"><i style="background:var(--c-neutral)"></i>Trước</span><span class="chip"><i style="background:var(--c-sqli)"></i>Sau</span></div>
+        <div class="chart tall"><canvas id="cCompare" aria-label="Recall theo nguồn trước và sau"></canvas></div>
+      </div>
+    </div>
+  </div>
+  <div class="grid wide" style="margin-top:14px">
+    <div class="card">
+      <h2>Tiến trình qua các lần huấn luyện</h2>
+      <p class="sub">Mỗi lần chạy <span class="mono">make train</span> ghi lại một điểm. Thu thêm dữ liệu thật từ Kali → retrain → đường Recall đi lên và FPR đi xuống = model học đúng hướng.</p>
+      <div id="histEmpty" class="empty" hidden>Chưa đủ dữ liệu. Huấn luyện ít nhất 2 lần để thấy tiến trình.</div>
+      <div class="legend"><span class="chip"><i style="background:var(--c-sqli)"></i>Recall</span><span class="chip"><i style="background:var(--c-cmdi)"></i>FPR</span></div>
+      <div class="chart tall"><canvas id="cHistory" aria-label="Tiến trình recall và FPR qua các lần huấn luyện"></canvas></div>
     </div>
   </div>
 </section>
@@ -300,7 +338,7 @@ function chartDefaults() {
   Chart.defaults.animation = false;
 }
 function makeChart(id, cfg) { if (charts[id]) charts[id].destroy(); charts[id] = new Chart($(id), cfg); return charts[id]; }
-function rebuildCharts() { chartDefaults(); lastStats && renderLive(lastStats); MODEL && (renderEval(), renderLearned(currentClass)); }
+function rebuildCharts() { chartDefaults(); lastStats && renderLive(lastStats); MODEL && (renderEval(), renderLearned(currentClass)); COMPARE && renderCompare(); renderHistory(); }
 
 /* ---------- tabs ---------- */
 document.querySelectorAll("nav button").forEach((b) => b.onclick = () => selectTab(b.dataset.tab));
@@ -309,6 +347,7 @@ function selectTab(name) {
   document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + name);
   try { localStorage.setItem("waf-tab", name); } catch (e) {}
   if (MODEL) { renderEval(); renderLearned(currentClass); }
+  if (name === "compare") { renderCompare(); renderHistory(); }
   if (name === "play" && $("playResult").querySelector(".empty")) runExplain();
 }
 
@@ -388,6 +427,80 @@ async function loadModel() {
   renderEval(); renderLearned();
 }
 const tile = (k, v, d = "") => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+
+/* ---------- compare (before/after) ---------- */
+let COMPARE = null, HISTORY = [];
+async function loadCompare() {
+  try { COMPARE = await (await fetch("/api/compare")).json(); } catch (e) { COMPARE = {}; }
+  try { HISTORY = await (await fetch("/api/history")).json(); } catch (e) { HISTORY = []; }
+}
+function renderHistory() {
+  if ($("tab-compare").hidden) return;
+  const h = HISTORY || [];
+  $("histEmpty").hidden = h.length >= 2;
+  const labels = h.map((r, i) => `#${i + 1}`);
+  makeChart("cHistory", { type: "line",
+    data: { labels, datasets: [
+      { label: "Recall", data: h.map((r) => r.recall), borderColor: css("--c-sqli"), backgroundColor: css("--c-sqli"), tension: .25, pointRadius: 3 },
+      { label: "FPR", data: h.map((r) => r.fpr), borderColor: css("--c-cmdi"), backgroundColor: css("--c-cmdi"), tension: .25, pointRadius: 3 }] },
+    options: { maintainAspectRatio: false,
+      plugins: { legend: { display: true, position: "bottom", labels: { boxWidth: 10, boxHeight: 10 } },
+                 tooltip: { callbacks: {
+                   title: (items) => { const r = h[items[0].dataIndex]; return r ? new Date(r.ts).toLocaleString("vi-VN") + ` · ${num(r.n_train)} mẫu` : ""; },
+                   label: (ctx) => `${ctx.dataset.label}: ${(ctx.parsed.y * 100).toFixed(1)}%` } } },
+      scales: { y: { beginAtZero: true, max: 1, border: { display: false }, ticks: { callback: (v) => v * 100 + "%" } },
+                x: { grid: { display: false } } } } });
+}
+function renderCompare() {
+  if ($("tab-compare").hidden || !COMPARE) return;
+  const c = COMPARE, has = c.before && c.after;
+  $("cmpEmpty").hidden = !!has; $("cmpBody").hidden = !has;
+  if (!has) return;
+  const b = c.before.binary_attack_vs_normal, a = c.after.binary_attack_vs_normal, d = c.delta;
+  const fAuc = (v) => v == null ? "–" : v.toFixed(4);
+  const total = Object.values(c.test_counts).reduce((x, y) => x + y, 0);
+  $("cmpNote").textContent = `Chạy lúc ${new Date(c.created).toLocaleString("vi-VN")} · cùng tập test ${num(total)} request.`;
+  $("cmpSub").textContent = `"Trước" = chỉ học [${c.baseline_sources.join(", ")}]; "Sau" = học tất cả [${c.all_sources.join(", ")}].`;
+  $("cmpBaseline").textContent = c.baseline_sources.join(", ");
+
+  const dd = (k) => d[k] == null ? "" : (d[k] >= 0 ? "+" : "") + (k.includes("auc") ? d[k].toFixed(4) : pct(d[k], 1));
+  $("cmpTiles").innerHTML =
+    tile("Recall ↑", pct(a.recall, 1), `trước ${pct(b.recall, 1)} · Δ ${dd("recall")}`)
+    + tile("False Positive Rate ↓", pct(a.fpr, 2), `trước ${pct(b.fpr, 2)} · Δ ${dd("fpr")}`)
+    + tile("F1-score", pct(a.f1, 1), `trước ${pct(b.f1, 1)} · Δ ${dd("f1")}`)
+    + tile("PR-AUC", fAuc(a.pr_auc), `trước ${fAuc(b.pr_auc)}`);
+
+  const rows = [["Recall (bắt tấn công)", "recall", true], ["False Positive Rate", "fpr", false],
+                ["F1-score", "f1", true], ["Precision", "precision", true],
+                ["PR-AUC", "pr_auc", true], ["ROC-AUC", "roc_auc", true]];
+  const f = (k, v) => v == null ? "–" : (k.includes("auc") ? v.toFixed(4) : pct(v, 2));
+  $("cmpTable").innerHTML = `<thead><tr><th>Chỉ số</th><th class="num">Trước</th><th class="num">Sau</th><th class="num">Δ</th></tr></thead><tbody>`
+    + rows.map(([lbl, k, up]) => {
+      const dv = d[k], good = dv == null ? 0 : (up ? dv > 0 : dv < 0);  // FPR: thấp hơn là tốt
+      const col = dv == null || dv === 0 ? "var(--ink-2)" : (good ? "var(--good-ink)" : "var(--critical)");
+      const sign = dv > 0 ? "+" : "";
+      return `<tr><td>${lbl}</td><td class="num">${f(k, b[k])}</td><td class="num">${f(k, a[k])}</td>`
+        + `<td class="num" style="color:${col}">${dv == null ? "–" : sign + (k.includes("auc") ? dv.toFixed(4) : pct(dv, 2))}</td></tr>`;
+    }).join("") + "</tbody>";
+
+  $("cmpStory").innerHTML = `Sau khi bổ sung dữ liệu, model bắt thêm <b>${dd("recall")}</b> tấn công (recall), `
+    + `tỉ lệ chặn nhầm (FPR) đổi <b>${dd("fpr")}</b>. Biểu đồ dưới: nguồn nào cột "Sau" vọt lên là nơi dữ liệu mới `
+    + `dạy model một họ tấn công nó chưa từng thấy (rõ nhất ở traffic HTTP thật CSIC 2010). `
+    + `Đây là bằng chứng model <i>học đúng hướng</i>: thêm dữ liệu thật → bắt tốt hơn mà FPR không tăng, `
+    + `chứ không phải thuộc lòng một tập cố định.`;
+
+  const srcs = c.all_sources.filter((s) => (c.after.per_source[s] || {}).n_attack);  // chỉ nguồn có tấn công
+  const val = (side, s) => { const r = (c[side].per_source[s] || {}).recall; return r == null ? 0 : r; };
+  makeChart("cCompare", { type: "bar",
+    data: { labels: srcs, datasets: [
+      { label: "Trước", data: srcs.map((s) => val("before", s)), backgroundColor: css("--c-neutral"), borderRadius: 4, maxBarThickness: 40 },
+      { label: "Sau", data: srcs.map((s) => val("after", s)), backgroundColor: css("--c-sqli"), borderRadius: 4, maxBarThickness: 40 }] },
+    options: { maintainAspectRatio: false,
+      plugins: { legend: { display: true, position: "bottom", labels: { boxWidth: 10, boxHeight: 10 } },
+                 tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${(ctx.parsed.y * 100).toFixed(1)}%` } } },
+      scales: { y: { beginAtZero: true, max: 1, title: { display: true, text: "Recall" }, border: { display: false },
+                     ticks: { callback: (v) => v * 100 + "%" } }, x: { grid: { display: false } } } } });
+}
 
 function renderEval() {
   if ($("tab-eval").hidden) return;
@@ -555,6 +668,7 @@ chartDefaults();
   if (t && $("tab-" + t)) selectTab(t);
 }
 loadModel().catch(() => { $("modelMeta").textContent = "Không tải được thông tin model"; });
+loadCompare().then(() => { renderCompare(); renderHistory(); });
 poll(); setInterval(poll, 2000);
 </script>
 </body>

@@ -26,6 +26,18 @@ def _run_dir(task):
     return ROOT / "artifacts" / "reports" / f"{datetime.now():%Y%m%d_%H%M%S}_{task}"
 
 
+def _append_history(task, metrics, tr):
+    """One line per train run -> artifacts/reports/history.jsonl; dashboard shows the trend."""
+    b = metrics["binary_attack_vs_normal"]
+    row = {"ts": datetime.now().astimezone().isoformat(timespec="seconds"), "task": task,
+           "n_train": int(len(tr)), "sources": tr["source"].value_counts().to_dict() if "source" in tr else {},
+           **{k: b[k] for k in ("recall", "fpr", "f1", "precision", "pr_auc", "roc_auc")}}
+    hist = ROOT / "artifacts" / "reports" / "history.jsonl"
+    hist.parent.mkdir(parents=True, exist_ok=True)
+    with hist.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row, default=float) + "\n")
+
+
 def _fit_tune_eval(name, model, tr, va, te, X, y, target_fpr):
     model.fit(tr[X], tr[y])
     classes = list(model.classes_)
@@ -44,6 +56,7 @@ def _fit_tune_eval(name, model, tr, va, te, X, y, target_fpr):
     metrics = json.loads(json.dumps(metrics, default=float))  # numpy scalars -> plain JSON types
     out = _run_dir(name)
     save_reports(metrics, te[y], proba, classes, out)
+    _append_history(name, metrics, tr)
     print(f"  reports -> {out}")
     return thr, metrics
 
